@@ -1,107 +1,83 @@
-import gc
 import posix
 
-gc.disable()
 
-
-def _write_exit(out_path, buf, fast_exit):
-    fd = posix.open(out_path, posix.O_WRONLY | posix.O_CREAT | posix.O_TRUNC, 438)
-    mv = memoryview(buf)
-    w = 0
-    n = len(buf)
-    while w < n:
-        w += posix.write(fd, mv[w:])
-    posix.close(fd)
-    if fast_exit:
+def _w(p, b, fe):
+    f = posix.open(p, posix.O_WRONLY | posix.O_CREAT | posix.O_TRUNC, 438)
+    n = len(b)
+    w = posix.write(f, b)
+    if w < n:
+        mv = memoryview(b)
+        while w < n:
+            w += posix.write(f, mv[w:])
+    posix.close(f)
+    if fe:
         posix._exit(0)
 
 
-def solve_case(in_path, out_path, fast_exit=False):
-    fd = posix.open(in_path, 0)
-    chunks = []
-    while True:
-        c = posix.read(fd, 1 << 21)
-        if not c:
-            break
-        chunks.append(c)
-    if not fast_exit:
-        posix.close(fd)
-    data = chunks[0] if len(chunks) == 1 else b"".join(chunks)
-
-    nl = data.find(b"\n")
-    n, m, q = map(int, data[:nl].split())
+def solve_case(ip, op, fe=False):
+    f = posix.open(ip, 0)
+    d = posix.read(f, 4194304)
+    if len(d) == 4194304:
+        cs = [d]
+        while c := posix.read(f, 4194304):
+            cs.append(c)
+        d = b"".join(cs)
+    if not fe:
+        posix.close(f)
+    nl = d.find(b"\n")
+    n, m, q = map(int, d[:nl].split())
     if m == 0:
-        toks = data[nl + 1 :].split()
-        out = b"\n".join(b"0" if a == b else b"-1" for a, b in zip(toks[0::2], toks[1::2])) + b"\n"
-        _write_exit(out_path, out, fast_exit)
+        t = d[nl + 1 :].split()
+        _w(op, b"\n".join(b"0" if a == b else b"-1" for a, b in zip(t[0::2], t[1::2])) + b"\n", fe)
         return
-
-    if len(data) <= 4096:
-        from _heapq import heappop, heappush
-
-        nums = list(map(int, data.split()))
+    if len(d) <= 4096:
+        a = list(map(int, d.split()))
         ee = 3 + 3 * m
-        adj = [[] for _ in range(n)]
+        g = {}
         for i in range(3, ee, 3):
-            adj[nums[i]].append((nums[i + 1], nums[i + 2]))
-        inf = 1 << 62
-        ans = []
-        cache = {}
+            g.setdefault(a[i], []).append((a[i + 1], a[i + 2]))
+        inf = 1 << 60
+        out, mem = [], {}
         for i in range(ee, ee + 2 * q, 2):
-            s, t = nums[i], nums[i + 1]
+            s, t = a[i], a[i + 1]
             if s == t:
-                ans.append("0")
+                out.append("0")
                 continue
-            d = cache.get(s)
-            if d is None:
-                d = [inf] * n
-                d[s] = 0
-                h = [(0, s)]
-                while h:
-                    du, u = heappop(h)
-                    if du != d[u]:
-                        continue
-                    for v, w in adj[u]:
-                        nd = du + w
-                        if nd < d[v]:
-                            d[v] = nd
-                            heappush(h, (nd, v))
-                cache[s] = d
-            dt = d[t]
-            ans.append("-1" if dt == inf else str(dt))
-        _write_exit(out_path, ("\n".join(ans) + "\n").encode("ascii"), fast_exit)
+            ds = mem.get(s)
+            if ds is None:
+                ds = {s: 0}
+                fr = {s: 0}
+                while fr:
+                    u = min(fr, key=fr.__getitem__)
+                    du = fr.pop(u)
+                    au = g.get(u)
+                    if au:
+                        for v, w in au:
+                            nd = du + w
+                            if nd < ds.get(v, inf):
+                                ds[v] = fr[v] = nd
+                mem[s] = ds
+            v = ds.get(t)
+            out.append("-1" if v is None else str(v))
+        _w(op, ("\n".join(out) + "\n").encode("ascii"), fe)
         return
-
-    sfd = posix.open(__file__.rpartition("/")[0] + "/s.py", 0)
-    src = posix.read(sfd, 1 << 16)
-    if not fast_exit:
-        posix.close(sfd)
-    exec(
-        src,
-        {
-            "data": data,
-            "n": n,
-            "m": m,
-            "q": q,
-            "nl": nl,
-            "out_path": out_path,
-            "fast_exit": fast_exit,
-            "_write_exit": _write_exit,
-        },
-    )
+    sf = posix.open(__file__.rpartition("/")[0] + "/s.py", 0)
+    src = posix.read(sf, 65536)
+    if not fe:
+        posix.close(sf)
+    exec(src, {"d": d, "n": n, "m": m, "q": q, "nl": nl, "op": op, "fe": fe, "_w": _w})
 
 
 if __name__ == "__main__":
     try:
-        in_dir, out_dir = "/input", "/output"
-        names = posix.listdir(in_dir)
+        id_, od = "/input", "/output"
+        ns = posix.listdir(id_)
     except OSError:
         import os
 
-        in_dir = os.environ.get("MAKEFUN_INPUT_DIR", "/input")
-        out_dir = os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
-        names = posix.listdir(in_dir)
-    for name in names:
-        if name.endswith(".in"):
-            solve_case(f"{in_dir}/{name}", f"{out_dir}/{name[:-3]}.out", True)
+        id_, od = os.environ.get("MAKEFUN_INPUT_DIR", "/input"), os.environ.get("MAKEFUN_OUTPUT_DIR", "/output")
+        ns = posix.listdir(id_)
+    for fn in ns:
+        if fn.endswith(".in"):
+            solve_case(f"{id_}/{fn}", f"{od}/{fn[:-3]}.out", True)
             break
